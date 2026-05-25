@@ -25,11 +25,11 @@
 // ============================================================================
 #![allow(dead_code)]
 
-pub mod art;
-pub mod sbpe;
 pub mod abf;
-pub mod mixer;
+pub mod art;
 pub mod codec;
+pub mod mixer;
+pub mod sbpe;
 
 pub use codec::{compress, decompress};
 
@@ -62,14 +62,32 @@ impl Default for ArcConfig {
 impl ArcConfig {
     /// Tuned for AI model weights / tensor data
     pub fn tensor_preset() -> Self {
-        ArcConfig { resonance_alpha: 0.06, sbpe_window: 1024, sbpe_vocab: 512, abf_bits: 24, mixer_taps: 4 }
+        ArcConfig {
+            resonance_alpha: 0.06,
+            sbpe_window: 1024,
+            sbpe_vocab: 512,
+            abf_bits: 24,
+            mixer_taps: 4,
+        }
     }
     /// Tuned for text / tokenized sequences
     pub fn text_preset() -> Self {
-        ArcConfig { resonance_alpha: 0.18, sbpe_window: 256, sbpe_vocab: 256, abf_bits: 22, mixer_taps: 3 }
+        ArcConfig {
+            resonance_alpha: 0.18,
+            sbpe_window: 256,
+            sbpe_vocab: 256,
+            abf_bits: 22,
+            mixer_taps: 3,
+        }
     }
     /// Maximum speed (lower ratio)
     pub fn fast_preset() -> Self {
-        ArcConfig { resonance_alpha: 0.10, sbpe_window: 128, sbpe_vocab: 64, abf_bits: 20, mixer_taps: 2 }
+        ArcConfig {
+            resonance_alpha: 0.10,
+            sbpe_window: 128,
+            sbpe_vocab: 64,
+            abf_bits: 20,
+            mixer_taps: 2,
+        }
     }
 }

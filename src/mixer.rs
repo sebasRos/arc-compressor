@@ -93,7 +93,11 @@ impl Mixer {
             .map(|&sz| ContextTap::new(sz))
             .collect();
         let weights = vec![1.0 / n as f64; n];
-        Mixer { taps, weights, num_taps: n }
+        Mixer {
+            taps,
+            weights,
+            num_taps: n,
+        }
     }
 
     /// Compute blended probability for `sym` given current context
@@ -102,7 +106,9 @@ impl Mixer {
         let art_p = art.prob[sym as usize] as f64 / PROB_SCALE as f64;
 
         // Tap probabilities
-        let tap_probs: Vec<f64> = self.taps.iter()
+        let tap_probs: Vec<f64> = self
+            .taps
+            .iter()
             .map(|t| t.prob(sym, art.active_symbols) as f64 / PROB_SCALE as f64)
             .collect();
 
@@ -115,14 +121,18 @@ impl Mixer {
             }
         }
 
-        ((blended * PROB_SCALE as f64) as u32).max(1).min(PROB_SCALE - 1)
+        ((blended * PROB_SCALE as f64) as u32)
+            .max(1)
+            .min(PROB_SCALE - 1)
     }
 
     /// Update taps and learn weights after observing `sym`
     pub fn update(&mut self, sym: u16, art: &Art) {
         // Gradient descent: increase weight for taps that predicted sym well
         let art_p = art.prob[sym as usize] as f64 / PROB_SCALE as f64;
-        let tap_probs: Vec<f64> = self.taps.iter()
+        let tap_probs: Vec<f64> = self
+            .taps
+            .iter()
             .map(|t| t.prob(sym, art.active_symbols) as f64 / PROB_SCALE as f64)
             .collect();
 

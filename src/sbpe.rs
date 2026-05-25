@@ -88,7 +88,10 @@ pub struct SbpeEncoder {
 
 impl SbpeEncoder {
     pub fn new(window_size: usize, max_vocab: usize) -> Self {
-        SbpeEncoder { window_size, max_vocab }
+        SbpeEncoder {
+            window_size,
+            max_vocab,
+        }
     }
 
     pub fn encode(&self, data: &[u8]) -> SbpeResult {
@@ -173,7 +176,11 @@ impl SbpeEncoder {
             next_sym += 1;
         }
 
-        SbpeResult { tokens, vocab, vocab_rev }
+        SbpeResult {
+            tokens,
+            vocab,
+            vocab_rev,
+        }
     }
 }
 
@@ -218,7 +225,10 @@ mod tests {
         let data: Vec<u8> = b"ab".iter().cycle().take(512).cloned().collect();
         let enc = SbpeEncoder::new(128, 32);
         let result = enc.encode(&data);
-        assert!(result.tokens.len() < data.len(), "SBPE must reduce token count for repetitive input");
+        assert!(
+            result.tokens.len() < data.len(),
+            "SBPE must reduce token count for repetitive input"
+        );
     }
 
     #[test]
@@ -226,7 +236,11 @@ mod tests {
         // If a pair dominates a window, merging should decrease entropy
         let window: Vec<u16> = (0..100).map(|i| if i % 2 == 0 { 1 } else { 2 }).collect();
         let (delta, count) = entropy_delta(&window, (1, 2), 256, 257);
-        assert!(delta < 0.0, "Dominant pair merge must decrease entropy, got {}", delta);
+        assert!(
+            delta < 0.0,
+            "Dominant pair merge must decrease entropy, got {}",
+            delta
+        );
         assert_eq!(count, 50);
     }
 }

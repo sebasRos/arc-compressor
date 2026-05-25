@@ -21,11 +21,11 @@
 // ============================================================================
 
 use crate::{
-    ArcConfig,
+    abf::{AbfDecoder, AbfEncoder},
     art::Art,
-    sbpe::{SbpeEncoder, SbpeResult},
-    abf::{AbfEncoder, AbfDecoder},
     mixer::Mixer,
+    sbpe::{SbpeEncoder, SbpeResult},
+    ArcConfig,
 };
 
 const MAGIC: &[u8; 4] = b"ARC2";
@@ -37,7 +37,14 @@ fn config_to_bytes(config: &ArcConfig) -> [u8; 6] {
     let alpha_f32 = config.resonance_alpha as f32;
     let alpha_bytes = alpha_f32.to_le_bytes();
     let taps_u8 = config.mixer_taps.min(255) as u8;
-    [alpha_bytes[0], alpha_bytes[1], alpha_bytes[2], alpha_bytes[3], taps_u8, 0]
+    [
+        alpha_bytes[0],
+        alpha_bytes[1],
+        alpha_bytes[2],
+        alpha_bytes[3],
+        taps_u8,
+        0,
+    ]
 }
 
 /// Reconstruct ArcConfig from the 6 stored bytes
@@ -45,7 +52,7 @@ fn config_from_bytes(b: [u8; 6]) -> ArcConfig {
     let alpha_f32 = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
     ArcConfig {
         resonance_alpha: alpha_f32 as f64,
-        mixer_taps:      b[4] as usize,
+        mixer_taps: b[4] as usize,
         ..ArcConfig::default()
     }
 }
@@ -72,7 +79,7 @@ pub fn compress(data: &[u8], config: &ArcConfig) -> Vec<u8> {
     for _ in 0..vocab_size {
         art.add_bpe_symbol();
     }
-    let mut mixer   = Mixer::new(config.mixer_taps);
+    let mut mixer = Mixer::new(config.mixer_taps);
     let mut encoder = AbfEncoder::new(config.abf_bits);
 
     for &tok in tokens.iter() {
@@ -111,10 +118,10 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>, String> {
         return Err("ARC: invalid magic (wrong format or not ARC-compressed)".into());
     }
 
-    let orig_len    = u32::from_le_bytes(data[4..8].try_into().unwrap())   as usize;
-    let token_count = u32::from_le_bytes(data[8..12].try_into().unwrap())  as usize;
-    let vocab_size  = u16::from_le_bytes(data[12..14].try_into().unwrap()) as usize;
-    let config      = config_from_bytes([data[14], data[15], data[16], data[17], data[18], data[19]]);
+    let orig_len = u32::from_le_bytes(data[4..8].try_into().unwrap()) as usize;
+    let token_count = u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize;
+    let vocab_size = u16::from_le_bytes(data[12..14].try_into().unwrap()) as usize;
+    let config = config_from_bytes([data[14], data[15], data[16], data[17], data[18], data[19]]);
 
     if orig_len == 0 {
         return Ok(vec![]);
@@ -122,26 +129,26 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>, String> {
 
     // ── Deserialise BPE vocab table ──────────────────────────────────────────
     let vocab_start = HEADER_BASE;
-    let vocab_end   = vocab_start + vocab_size * 4;
+    let vocab_end = vocab_start + vocab_size * 4;
     if data.len() < vocab_end {
         return Err("ARC: stream truncated in vocab table".into());
     }
 
     let mut vocab_rev: Vec<Option<(u16, u16)>> = vec![None; 256];
     for i in 0..vocab_size {
-        let off   = vocab_start + i * 4;
-        let left  = u16::from_le_bytes(data[off..off+2].try_into().unwrap());
-        let right = u16::from_le_bytes(data[off+2..off+4].try_into().unwrap());
+        let off = vocab_start + i * 4;
+        let left = u16::from_le_bytes(data[off..off + 2].try_into().unwrap());
+        let right = u16::from_le_bytes(data[off + 2..off + 4].try_into().unwrap());
         vocab_rev.push(Some((left, right)));
     }
 
     // ── Entropy decode (ABF + ART + Mixer) ──────────────────────────────────
     let bitstream = &data[vocab_end..];
-    let mut art   = Art::new(&config);
+    let mut art = Art::new(&config);
     for _ in 0..vocab_size {
         art.add_bpe_symbol();
     }
-    let mut mixer   = Mixer::new(config.mixer_taps);
+    let mut mixer = Mixer::new(config.mixer_taps);
     let mut decoder = AbfDecoder::new(bitstream);
 
     let mut tokens = Vec::with_capacity(token_count);
@@ -163,7 +170,8 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>, String> {
     if output.len() != orig_len {
         return Err(format!(
             "ARC: length mismatch after decode (expected {} bytes, got {})",
-            orig_len, output.len()
+            orig_len,
+            output.len()
         ));
     }
     Ok(output)
@@ -177,16 +185,20 @@ mod tests {
     use crate::ArcConfig;
 
     fn roundtrip(data: &[u8], config: &ArcConfig) {
-        let compressed   = compress(data, config);
+        let compressed = compress(data, config);
         let decompressed = decompress(&compressed).expect("decompress failed");
         assert_eq!(decompressed, data, "Roundtrip produced different bytes");
     }
 
     #[test]
-    fn test_empty()       { roundtrip(b"", &ArcConfig::default()); }
+    fn test_empty() {
+        roundtrip(b"", &ArcConfig::default());
+    }
 
     #[test]
-    fn test_single_byte() { roundtrip(b"X", &ArcConfig::default()); }
+    fn test_single_byte() {
+        roundtrip(b"X", &ArcConfig::default());
+    }
 
     #[test]
     fn test_all_presets() {
@@ -213,11 +225,14 @@ mod tests {
     fn test_random_data() {
         // Deterministic LCG pseudo-random
         let mut state: u64 = 0xdeadbeef_cafebabe;
-        let data: Vec<u8> = (0..2048).map(|_| {
-            state = state.wrapping_mul(6364136223846793005)
-                         .wrapping_add(1442695040888963407);
-            (state >> 56) as u8
-        }).collect();
+        let data: Vec<u8> = (0..2048)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                (state >> 56) as u8
+            })
+            .collect();
         roundtrip(&data, &ArcConfig::default());
     }
 
@@ -228,7 +243,12 @@ mod tests {
         let config = ArcConfig::text_preset();
         let compressed = compress(&data, &config);
         let ratio = compressed.len() as f64 / data.len() as f64;
-        println!("Text compression ratio: {:.3} ({} -> {} bytes)", ratio, data.len(), compressed.len());
+        println!(
+            "Text compression ratio: {:.3} ({} -> {} bytes)",
+            ratio,
+            data.len(),
+            compressed.len()
+        );
         assert!(ratio < 0.80, "Expected ratio < 0.80, got {:.3}", ratio);
         // Verify lossless
         let dec = decompress(&compressed).expect("decompress failed");
@@ -242,18 +262,23 @@ mod tests {
         let b = config_to_bytes(&config);
         let recovered = config_from_bytes(b);
         // resonance_alpha should survive within 1/255 ≈ 0.004 tolerance
-        assert!((recovered.resonance_alpha - config.resonance_alpha).abs() < 0.0001, "alpha precision lost: {} vs {}", recovered.resonance_alpha, config.resonance_alpha);
+        assert!(
+            (recovered.resonance_alpha - config.resonance_alpha).abs() < 0.0001,
+            "alpha precision lost: {} vs {}",
+            recovered.resonance_alpha,
+            config.resonance_alpha
+        );
         assert_eq!(recovered.mixer_taps, config.mixer_taps);
     }
 }
-#[cfg(test)]  
+#[cfg(test)]
 mod simple_trace {
-    use crate::{ArcConfig, compress};
-    use super::{HEADER_BASE, config_from_bytes, decompress};
+    use super::{config_from_bytes, decompress, HEADER_BASE};
+    use crate::abf::{AbfDecoder, AbfEncoder};
     use crate::art::Art;
-    use crate::abf::{AbfEncoder, AbfDecoder};
     use crate::mixer::Mixer;
     use crate::sbpe::SbpeResult;
+    use crate::{compress, ArcConfig};
 
     // Replicate decompress() byte for byte and check at each step
     fn diagnose(n: usize) {
@@ -262,28 +287,37 @@ mod simple_trace {
         let compressed = compress(&data, &config);
 
         // Parse header
-        let orig_len    = u32::from_le_bytes(compressed[4..8].try_into().unwrap()) as usize;
+        let orig_len = u32::from_le_bytes(compressed[4..8].try_into().unwrap()) as usize;
         let token_count = u32::from_le_bytes(compressed[8..12].try_into().unwrap()) as usize;
-        let vocab_size  = u16::from_le_bytes(compressed[12..14].try_into().unwrap()) as usize;
-        let cfg         = config_from_bytes([compressed[14], compressed[15], compressed[16], compressed[17], compressed[18], compressed[19]]);
-        let vocab_end   = HEADER_BASE + vocab_size * 4;
+        let vocab_size = u16::from_le_bytes(compressed[12..14].try_into().unwrap()) as usize;
+        let cfg = config_from_bytes([
+            compressed[14],
+            compressed[15],
+            compressed[16],
+            compressed[17],
+            compressed[18],
+            compressed[19],
+        ]);
+        let vocab_end = HEADER_BASE + vocab_size * 4;
 
         // Rebuild vocab_rev
         let mut vocab_rev: Vec<Option<(u16, u16)>> = vec![None; 256];
         for i in 0..vocab_size {
             let off = HEADER_BASE + i * 4;
-            let l = u16::from_le_bytes(compressed[off..off+2].try_into().unwrap());
-            let r = u16::from_le_bytes(compressed[off+2..off+4].try_into().unwrap());
+            let l = u16::from_le_bytes(compressed[off..off + 2].try_into().unwrap());
+            let r = u16::from_le_bytes(compressed[off + 2..off + 4].try_into().unwrap());
             vocab_rev.push(Some((l, r)));
         }
 
         // Decode tokens
         let bitstream = &compressed[vocab_end..];
-        let mut art   = Art::new(&cfg);
-        for _ in 0..vocab_size { art.add_bpe_symbol(); }
-        let mut mixer   = Mixer::new(cfg.mixer_taps);
+        let mut art = Art::new(&cfg);
+        for _ in 0..vocab_size {
+            art.add_bpe_symbol();
+        }
+        let mut mixer = Mixer::new(cfg.mixer_taps);
         let mut decoder = AbfDecoder::new(bitstream);
-        let mut tokens  = Vec::with_capacity(token_count);
+        let mut tokens = Vec::with_capacity(token_count);
         for _ in 0..token_count {
             let s = decoder.decode_symbol(&art);
             art.update(s);
@@ -298,16 +332,40 @@ mod simple_trace {
             crate::sbpe::expand_token(tok, &vocab_rev, &mut out);
             let after = out.len();
             if after == before {
-                eprintln!("  token[{}]={} expanded to 0 bytes! vocab_rev[{}]={:?}",
-                    i, tok, tok, vocab_rev.get(tok as usize));
+                eprintln!(
+                    "  token[{}]={} expanded to 0 bytes! vocab_rev[{}]={:?}",
+                    i,
+                    tok,
+                    tok,
+                    vocab_rev.get(tok as usize)
+                );
             }
         }
 
-        eprintln!("n={}: orig={} token_count={} vocab_size={} output={}", 
-            n, orig_len, token_count, vocab_size, out.len());
-        assert_eq!(out.len(), orig_len, "n={}: got {} expected {}", n, out.len(), orig_len);
+        eprintln!(
+            "n={}: orig={} token_count={} vocab_size={} output={}",
+            n,
+            orig_len,
+            token_count,
+            vocab_size,
+            out.len()
+        );
+        assert_eq!(
+            out.len(),
+            orig_len,
+            "n={}: got {} expected {}",
+            n,
+            out.len(),
+            orig_len
+        );
     }
 
-    #[test] fn diag_100()  { diagnose(100); }
-    #[test] fn diag_200()  { diagnose(200); }
+    #[test]
+    fn diag_100() {
+        diagnose(100);
+    }
+    #[test]
+    fn diag_200() {
+        diagnose(200);
+    }
 }

@@ -92,7 +92,7 @@ impl Art {
         let n = self.active_symbols;
         let alpha_num: u64 = (self.alpha * 65536.0).round() as u64; // 16-bit fixed-point
         let alpha_den: u64 = 65536;
-        let beta_num: u64  = alpha_den - alpha_num;
+        let beta_num: u64 = alpha_den - alpha_num;
 
         // Compute global total and local total for normalisation
         let gtotal: u64 = self.total;
@@ -108,8 +108,9 @@ impl Art {
         // Use u128 to avoid overflow; weights are proportional only (not absolute).
         let mut weights: Vec<u128> = (0..n)
             .map(|i| {
-                let w_local  = (alpha_num as u128) * (local_ints[i] as u128) * (gtotal as u128);
-                let w_global = (beta_num  as u128) * (self.global_freq[i] as u128) * (ltotal as u128);
+                let w_local = (alpha_num as u128) * (local_ints[i] as u128) * (gtotal as u128);
+                let w_global =
+                    (beta_num as u128) * (self.global_freq[i] as u128) * (ltotal as u128);
                 w_local + w_global + 1 // +1 ensures no zero weights
             })
             .collect();
@@ -117,7 +118,8 @@ impl Art {
 
         // Scale to PROB_SCALE using integer floor then LRM
         let ps = PROB_SCALE as u128;
-        let mut floors: Vec<u32> = weights.iter()
+        let mut floors: Vec<u32> = weights
+            .iter()
             .map(|&w| ((w * ps / wtotal) as u32).max(1))
             .collect();
         let floor_total: u32 = floors.iter().sum();
@@ -125,7 +127,9 @@ impl Art {
         // LRM: distribute remainder
         if floor_total < PROB_SCALE {
             let extra = PROB_SCALE - floor_total;
-            let mut remainders: Vec<(u128, usize)> = weights.iter().enumerate()
+            let mut remainders: Vec<(u128, usize)> = weights
+                .iter()
+                .enumerate()
                 .map(|(i, &w)| (w * ps % wtotal, i))
                 .collect();
             remainders.sort_unstable_by(|a, b| b.0.cmp(&a.0));
@@ -134,7 +138,9 @@ impl Art {
             }
         } else if floor_total > PROB_SCALE {
             let deficit = floor_total - PROB_SCALE;
-            let mut remainders: Vec<(u128, usize)> = weights.iter().enumerate()
+            let mut remainders: Vec<(u128, usize)> = weights
+                .iter()
+                .enumerate()
                 .map(|(i, &w)| (w * ps % wtotal, i))
                 .collect();
             remainders.sort_unstable_by(|a, b| a.0.cmp(&b.0));
@@ -147,19 +153,26 @@ impl Art {
                     removed += 1;
                 }
                 k += 1;
-                if k > n * 8 { break; }
+                if k > n * 8 {
+                    break;
+                }
             }
         }
 
-        for i in 0..n { self.prob[i] = floors[i]; }
+        for i in 0..n {
+            self.prob[i] = floors[i];
+        }
 
         // Build cumulative — hard assert guarantees correctness
         self.cumul[0] = 0;
         for i in 0..n {
             self.cumul[i + 1] = self.cumul[i] + self.prob[i];
         }
-        assert_eq!(self.cumul[n], PROB_SCALE,
-            "ART: prob sum {} != PROB_SCALE {}", self.cumul[n], PROB_SCALE);
+        assert_eq!(
+            self.cumul[n], PROB_SCALE,
+            "ART: prob sum {} != PROB_SCALE {}",
+            self.cumul[n], PROB_SCALE
+        );
     }
 
     /// Add a new BPE symbol (extends vocabulary beyond 256)
@@ -183,7 +196,10 @@ impl Art {
             .map(|i| (i, self.prob[i]))
             .collect();
         ranks.sort_by(|a, b| b.1.cmp(&a.1));
-        ranks.iter().position(|(s, _)| *s == sym).unwrap_or(self.active_symbols)
+        ranks
+            .iter()
+            .position(|(s, _)| *s == sym)
+            .unwrap_or(self.active_symbols)
     }
 
     /// Estimated bits to encode symbol (Shannon entropy)
@@ -218,7 +234,10 @@ mod tests {
         }
         art.recompute_probs();
         let final_prob_a = art.prob[b'A' as usize];
-        assert!(final_prob_a > initial_prob_a, "Frequent symbol must gain probability");
+        assert!(
+            final_prob_a > initial_prob_a,
+            "Frequent symbol must gain probability"
+        );
     }
 
     #[test]
@@ -226,7 +245,7 @@ mod tests {
         let config = ArcConfig::default();
         let art = Art::new(&config);
         for i in 1..=art.active_symbols {
-            assert!(art.cumul[i] >= art.cumul[i-1]);
+            assert!(art.cumul[i] >= art.cumul[i - 1]);
         }
     }
 }

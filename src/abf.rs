@@ -44,12 +44,16 @@ pub struct AbfEncoder {
 
 impl AbfEncoder {
     pub fn new(_abf_bits: u32) -> Self {
-        AbfEncoder { syms: Vec::new(), snaps: Vec::new() }
+        AbfEncoder {
+            syms: Vec::new(),
+            snaps: Vec::new(),
+        }
     }
 
     #[inline]
     pub fn encode_symbol(&mut self, sym: usize, art: &Art) {
-        self.snaps.push((art.prob[sym] as u64, art.cumul[sym] as u64));
+        self.snaps
+            .push((art.prob[sym] as u64, art.cumul[sym] as u64));
         self.syms.push(sym);
     }
 
@@ -75,7 +79,7 @@ impl AbfEncoder {
         let mut out = Vec::with_capacity(8 + words.len() * 2);
         out.extend_from_slice(&x.to_le_bytes());
         for w in &words {
-            out.push(( w       & 0xFF) as u8);
+            out.push((w & 0xFF) as u8);
             out.push(((w >> 8) & 0xFF) as u8);
         }
         out
@@ -92,7 +96,10 @@ pub struct AbfDecoder {
 impl AbfDecoder {
     pub fn new(bytes: &[u8]) -> Self {
         if bytes.len() < 8 {
-            return AbfDecoder { state: L, words: vec![] };
+            return AbfDecoder {
+                state: L,
+                words: vec![],
+            };
         }
         let state = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
         let words = bytes_to_words(&bytes[8..]);
@@ -112,7 +119,9 @@ impl AbfDecoder {
         // Renorm: pull words until state back in [L, ...)
         while nx < L {
             match self.words.pop() {
-                Some(w) => { nx = (nx << 16) | w as u64; }
+                Some(w) => {
+                    nx = (nx << 16) | w as u64;
+                }
                 None => break,
             }
         }
@@ -129,23 +138,30 @@ pub fn find_symbol(slot: u32, art: &Art) -> usize {
     let mut hi = n;
     while lo + 1 < hi {
         let mid = (lo + hi) / 2;
-        if c[mid] <= slot { lo = mid; } else { hi = mid; }
+        if c[mid] <= slot {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
     }
     lo
 }
 
 pub fn bytes_to_words(bytes: &[u8]) -> Vec<u16> {
-    bytes.chunks(2).map(|c| {
-        let lo = c[0] as u16;
-        let hi = if c.len() > 1 { c[1] as u16 } else { 0 };
-        lo | (hi << 8)
-    }).collect()
+    bytes
+        .chunks(2)
+        .map(|c| {
+            let lo = c[0] as u16;
+            let hi = if c.len() > 1 { c[1] as u16 } else { 0 };
+            lo | (hi << 8)
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ArcConfig, art::Art};
+    use crate::{art::Art, ArcConfig};
 
     fn roundtrip(symbols: &[u8]) {
         let config = ArcConfig::default();
@@ -172,9 +188,13 @@ mod tests {
     }
 
     #[test]
-    fn test_basic()     { roundtrip(&[0, 1, 2, 10, 0, 0, 100, 200, 0, 5]); }
+    fn test_basic() {
+        roundtrip(&[0, 1, 2, 10, 0, 0, 100, 200, 0, 5]);
+    }
     #[test]
-    fn test_all_bytes() { roundtrip(&(0u8..=255).collect::<Vec<_>>()); }
+    fn test_all_bytes() {
+        roundtrip(&(0u8..=255).collect::<Vec<_>>());
+    }
     #[test]
     fn test_repetitive() {
         let s: Vec<u8> = b"abcabc".iter().cycle().take(100).cloned().collect();
