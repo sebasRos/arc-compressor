@@ -1,0 +1,243 @@
+name: ARC CI/CD
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  # Job 1: Run all tests in debug mode (fast feedback)
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, macos-latest, windows-latest ]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo registry & build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (deny warnings)
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Run tests (debug)
+        run: cargo test --verbose
+
+      - name: Run tests (release)
+        run: cargo test --release --verbose
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Job 2: Build release binaries for every platform (runs only on push to main)
+  # ─────────────────────────────────────────────────────────────────────────────
+  build:
+    name: Build release binary (${{ matrix.target }})
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.runner }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux x86-64 (glibc — standard servers)
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+            artifact: arc-linux-x86_64
+            binary: arc
+
+          # Linux x86-64 (musl — fully static, runs anywhere)
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-latest
+            artifact: arc-linux-x86_64-musl
+            binary: arc
+
+          # Linux ARM64 (Graviton, Raspberry Pi 4, Apple M1 in Docker)
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-latest
+            artifact: arc-linux-aarch64
+            binary: arc
+
+          # macOS Intel
+          - target: x86_64-apple-darwin
+            runner: macos-latest
+            artifact: arc-macos-x86_64
+            binary: arc
+
+          # macOS Apple Silicon
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+            artifact: arc-macos-aarch64
+            binary: arc
+
+          # Windows x86-64
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+            artifact: arc-windows-x86_64
+            binary: arc.exe
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable + target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      # musl and cross-compilation toolchains
+      - name: Install musl tools (Linux musl target)
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: sudo apt-get install -y musl-tools
+
+      - name: Install cross-compilation tools (Linux ARM64)
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Build release binary
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+        run: |
+          cargo build --release --target ${{ matrix.target }}
+
+      # Rename and compress the binary into a tidy artifact
+      - name: Package binary (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p dist
+          cp target/${{ matrix.target }}/release/${{ matrix.binary }} dist/
+          cp README.md dist/
+          tar -czf ${{ matrix.artifact }}.tar.gz -C dist .
+          sha256sum ${{ matrix.artifact }}.tar.gz > ${{ matrix.artifact }}.tar.gz.sha256
+
+      - name: Package binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist
+          Copy-Item "target\${{ matrix.target }}\release\${{ matrix.binary }}" dist\
+          Copy-Item README.md dist\
+          Compress-Archive -Path dist\* -DestinationPath "${{ matrix.artifact }}.zip"
+          $hash = (Get-FileHash "${{ matrix.artifact }}.zip" -Algorithm SHA256).Hash
+          "$hash  ${{ matrix.artifact }}.zip" | Out-File "${{ matrix.artifact }}.zip.sha256"
+
+      - name: Upload artifact (Unix)
+        if: runner.os != 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            ${{ matrix.artifact }}.tar.gz
+            ${{ matrix.artifact }}.tar.gz.sha256
+          retention-days: 30
+
+      - name: Upload artifact (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            ${{ matrix.artifact }}.zip
+            ${{ matrix.artifact }}.zip.sha256
+          retention-days: 30
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Job 3: Create a GitHub Release and attach all binaries
+  # Runs only on main, after all builds succeed
+  # ─────────────────────────────────────────────────────────────────────────────
+  release:
+    name: Create GitHub Release
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # needed to create releases
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: List artifacts
+        run: find artifacts -type f | sort
+
+      - name: Get short SHA for release tag
+        id: sha
+        run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Create release and upload binaries
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ steps.sha.outputs.short }}
+          name: "ARC build ${{ steps.sha.outputs.short }}"
+          body: |
+            ## ARC — Adaptive Resonance Compression
+
+            Automated release from commit `${{ github.sha }}`.
+
+            ### Downloads
+
+            | Platform | Archive |
+            |----------|---------|
+            | Linux x86-64 (glibc) | `arc-linux-x86_64.tar.gz` |
+            | Linux x86-64 (static musl) | `arc-linux-x86_64-musl.tar.gz` |
+            | Linux ARM64 | `arc-linux-aarch64.tar.gz` |
+            | macOS Intel | `arc-macos-x86_64.tar.gz` |
+            | macOS Apple Silicon | `arc-macos-aarch64.tar.gz` |
+            | Windows x86-64 | `arc-windows-x86_64.zip` |
+
+            Verify with the `.sha256` file alongside each archive.
+
+            ### Quick start
+            ```bash
+            tar -xzf arc-linux-x86_64.tar.gz
+            ./arc bench myfile.bin
+            ./arc compress input.bin output.arc tensor
+            ./arc decompress output.arc recovered.bin
+            ```
+
+            ### What changed
+            ${{ github.event.head_commit.message }}
+          files: artifacts/**/*
+          draft: false
+          prerelease: false

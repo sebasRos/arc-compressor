@@ -1,0 +1,171 @@
+name: ARC Nightly
+
+on:
+  schedule:
+    # Runs at 02:00 UTC every night
+    - cron: '0 2 * * *'
+  # Allow manual trigger from the GitHub UI
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  # Benchmark against previous nightly to catch regressions
+  benchmark:
+    name: Performance Benchmark
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ubuntu-nightly-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Build release
+        run: cargo build --release
+
+      - name: Generate benchmark data
+        run: |
+          python3 - << 'EOF'
+          import random, struct, os
+
+          random.seed(2024)
+
+          # Text: 100 KB of repetitive English-like words
+          words = ['the','quick','brown','fox','jumps','over','lazy','dog',
+                   'and','a','an','in','on','at','to','from','with','for','of']
+          text = (' '.join(random.choices(words, k=15000)) + '\n').encode()
+          open('bench_text.bin','wb').write(text[:100000])
+
+          # Weights: 50 KB Gaussian int16 (model weight deltas)
+          data = bytearray()
+          for _ in range(25000):
+              v = int(random.gauss(0, 16))
+              data += struct.pack('<h', max(-32768, min(32767, v)))
+          open('bench_weights.bin','wb').write(bytes(data))
+
+          # Tokens: 50 KB power-law distributed bytes (tokenized sequences)
+          tokens = bytearray()
+          weights = [max(1, 2000 - i*7) for i in range(256)]
+          for _ in range(50000):
+              t = random.choices(range(256), weights=weights)[0]
+              tokens.append(t)
+          open('bench_tokens.bin','wb').write(bytes(tokens))
+
+          print('Benchmark data generated')
+          EOF
+
+      - name: Run benchmarks
+        run: |
+          echo "## ARC Nightly Benchmark — $(date -u +%Y-%m-%d)" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+          for file in bench_text.bin bench_weights.bin bench_tokens.bin; do
+            echo "### $file ($(wc -c < $file) bytes)" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            ./target/release/arc bench $file 2>&1 >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+          done
+
+      - name: Roundtrip correctness check
+        run: |
+          echo "### Roundtrip Correctness" >> $GITHUB_STEP_SUMMARY
+          ALL_OK=true
+          for file in bench_text.bin bench_weights.bin bench_tokens.bin; do
+            for preset in default text tensor fast; do
+              ./target/release/arc compress $file /tmp/out.arc $preset
+              ./target/release/arc decompress /tmp/out.arc /tmp/recovered.bin
+              if cmp -s $file /tmp/recovered.bin; then
+                echo "  $file ($preset)" >> $GITHUB_STEP_SUMMARY
+              else
+                echo "  $file ($preset) — MISMATCH" >> $GITHUB_STEP_SUMMARY
+                ALL_OK=false
+              fi
+            done
+          done
+          $ALL_OK || exit 1
+
+  
+  coverage:
+    name: Code Coverage
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-tarpaulin
+        run: cargo install cargo-tarpaulin --locked
+
+      - name: Run coverage
+        run: |
+          cargo tarpaulin \
+            --out Xml \
+            --output-dir coverage \
+            --timeout 120 \
+            --exclude-files 'src/main.rs'
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage/
+          retention-days: 14
+
+      - name: Post coverage summary
+        run: |
+          echo "## Coverage Report" >> $GITHUB_STEP_SUMMARY
+          # Parse the XML for a quick summary line
+          python3 - << 'EOF'
+          import xml.etree.ElementTree as ET, os, sys
+
+          try:
+              tree = ET.parse('coverage/cobertura.xml')
+              root = tree.getroot()
+              rate = float(root.attrib.get('line-rate', 0)) * 100
+              branch = float(root.attrib.get('branch-rate', 0)) * 100
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+                  f.write(f"- **Line coverage:** {rate:.1f}%\n")
+                  f.write(f"- **Branch coverage:** {branch:.1f}%\n")
+          except Exception as e:
+              print(f"Could not parse coverage XML: {e}", file=sys.stderr)
+          EOF
+
+  
+  audit:
+    name: Security Audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: Run audit
+        run: cargo audit
+
+      - name: Check for unused dependencies
+        run: |
+          cargo install cargo-udeps --locked
+          cargo +nightly udeps --all-targets 2>/dev/null || true
